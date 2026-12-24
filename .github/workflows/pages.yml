@@ -1,5 +1,7 @@
 name: Publish Environment
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +18,28 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Check branch, file types and public paths
+        shell: python
+        run: |
+          import os, re, subprocess
+          if os.environ['GITHUB_REF'] != 'refs/heads/main':
+              raise SystemExit('Only main can be deployed')
+          controls = {'.gitattributes', '.github/workflows/pages.yml', 'release/sha256.txt'}
+          required = controls | {'dist/index.html', 'dist/data/manifest.json'}
+          allowed = re.compile(
+              r'dist/data/(?:index|calendar|detail|study|economy|series|trend|rotation|nbs)-[0-9a-f]{32}\.json'
+              r'|dist/assets/[0-9a-f]{16}/(?:mark\.svg|app\.css|(?:app|charts|ui|pages|market|economy|nbs)\.js)')
+          tree = subprocess.check_output(['git', 'ls-tree', '-rz', 'HEAD']).split(b'\0')
+          found = set()
+          for row in tree[:-1]:
+              entry, path = row.decode('ascii').split('\t', 1)
+              if not entry.startswith('100644 blob '):
+                  raise SystemExit('Unexpected Git file type')
+              if path not in required and path != 'README.md' and not allowed.fullmatch(path):
+                  raise SystemExit('Unexpected repository file')
+              found.add(path)
+          if not required <= found:
+              raise SystemExit('Missing required release files')
       - name: Check the exact list and contents of the locally verified files
         shell: bash
         run: |
